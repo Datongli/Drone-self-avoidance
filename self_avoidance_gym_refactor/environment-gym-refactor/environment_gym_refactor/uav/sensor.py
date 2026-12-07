@@ -76,6 +76,22 @@ class Lidar2D(Sensor):
             # 跳过和无人机不在同一水平面上的障碍物
             if not (uavZ <= building.height):
                 continue
+            # step6: 圆柱障碍物走射线-圆解析解分支；box 的 AABB 逐 beam 代码原样保留在下方
+            if getattr(building, "shape", "box") == "cylinder":
+                for beamIndex in range(self.numBeams):
+                    hitDistance: float | None = self._ray_cylinder_intersection_distance(
+                        pointX=uavX,
+                        pointY=uavY,
+                        dircetionX=directions[beamIndex, 0],
+                        directionY=directions[beamIndex, 1],
+                        centerX=building.x,
+                        centerY=building.y,
+                        radius=building.r,
+                    )
+                    if hitDistance is None:
+                        continue
+                    ranges[beamIndex] = min(ranges[beamIndex], hitDistance)
+                continue
             # 从建筑物中取得x方向上的最小/最大坐标
             boxMinX: float = building.leftDown.x
             boxMaxX: float = building.rightUp.x
@@ -193,6 +209,39 @@ class Lidar2D(Sensor):
         else:
             tHit: float = tMax
         # 如果最终的tHit小于0，则认为无有效交点
+        if tHit < 0:
+            return None
+        return float(tHit)
+
+    @staticmethod
+    def _ray_cylinder_intersection_distance(pointX: float, pointY: float, dircetionX: float, directionY: float,
+                                            centerX: float, centerY: float, radius: float) -> float | None:
+        """
+        step6: 2D 激光束与圆柱体（水平截面为圆）的最近交点距离。
+        射线 P(t) = P0 + t * D，圆柱水平投影满足 (X-centerX)^2 + (Y-centerY)^2 = radius^2。
+        代入得到一元二次 a t^2 + b t + c = 0：
+            a = D·D
+            b = 2 * (P0 - C)·D
+            c = |P0 - C|^2 - radius^2
+        判别式 < 0 表示射线与圆无交点，返回 None；否则取最近非负根，
+        与 AABB 分支「tMin>=0 用 tMin、否则用 tMax、tHit<0 返回 None」的约定一致。
+        :return: 最近交点距离，无交点返回 None
+        """
+        fx: float = pointX - centerX
+        fy: float = pointY - centerY
+        a: float = dircetionX * dircetionX + directionY * directionY
+        b: float = 2.0 * (fx * dircetionX + fy * directionY)
+        c: float = fx * fx + fy * fy - radius * radius
+        discriminant: float = b * b - 4.0 * a * c
+        if discriminant < 0:
+            return None
+        sqrtDisc: float = np.sqrt(discriminant)
+        tMin: float = (-b - sqrtDisc) / (2.0 * a)
+        tMax: float = (-b + sqrtDisc) / (2.0 * a)
+        if tMin >= 0:
+            tHit: float = tMin
+        else:
+            tHit: float = tMax
         if tHit < 0:
             return None
         return float(tHit)
