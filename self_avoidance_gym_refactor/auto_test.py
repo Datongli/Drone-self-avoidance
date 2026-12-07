@@ -7,25 +7,29 @@ import numpy as np
 
 def main():
     # 测试的模型及其对应的权重文件名
-    # models_and_checkpoints = {
-    #     "SAC": "SAC_only_mean_good.pt",
-    #     "SACWithoutGate": "without_gate.pt",
-    #     "SACWithoutTransformerAndGate": "without_transformer_and_gate.pt",
-    #     "PointTransSAC": "PointTransSAC.pt",
-    #     "SetTransSAC": "SetTransSAC.pt",
-    #     "DPRL": "DPRL.pt"
-    # }
     models_and_checkpoints = {
-        "withQ2": "withQ2.pt"
+        # "SAC": "SAC_only_mean_good.pt",
+        # "SACWithoutGate": "without_gate.pt",
+        # "SACWithoutTransformerAndGate": "without_transformer_and_gate.pt",
+        # "PointTransSAC": "PointTransSAC.pt",
+        # "SetTransSAC": "SetTransSAC.pt",
+        # "DPRL": "DPRL.pt",
+        # "VanillaSAC": "VanillaSAC.pt",
+        # "DPRLTD3": "DPRLTD3.pt",
+        "SAC": "SAC_not_use_CPE.pt"
     }
 
     # 测试的环境等级
-    levels = [50]
+    levels = [5, 8, 10]
     # 在每个等级下重复测试的轮次
     rounds = 10
+    # 每次重复的episodes
+    episodes = 100
+    # 每次重复的uav_nums
+    uavNums = 10
     
     # 结果输出文件
-    csv_file = "baseline_benchmark_results_withQ2.csv"
+    csv_file = "baseline_box_and_cylinder_results_all_algorithm.csv"
 
     # 匹配控制台输出数据的正则表达式
     success_re = re.compile(r"成功[：:]\s*(\d+)")
@@ -59,8 +63,8 @@ def main():
                         f"navigationModel={model}",
                         f"SACloadModel={ckpt}",
                         f"envLevel={lvl}",
-                        "testEpisodes=100",
-                        "testUavNums=10"
+                        f"testEpisodes={episodes}",
+                        f"testUavNums={uavNums}"
                     ]
                     
                     try:

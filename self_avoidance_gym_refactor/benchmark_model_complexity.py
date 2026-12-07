@@ -14,11 +14,15 @@
     1. MTrans-SAC Full (SAC.py)           — 完整模型
     2. MTrans-SAC w/ Hetero-Q (differentQ.py) — 异构双Q
     3. w/o Gating (SACwithoutGate.py)     — 消融：无门控融合
-    4. Vanilla SAC (SACwithoutTransformerAndGate.py) — 消融：无Transformer+无门控
-    5. DPRL (baselineDPRL.py)             — 1D-CNN基线
+    4. w/o Transformer (SACwithoutTransformerAndGate.py) — 消融：无Transformer+无门控
+       （历史键名为 4-Vanilla-SAC；它不是教科书式 SAC，2026-12 改名为 4-w-o-Transformer）
+    5. DPRL (baselineDPRL.py)             — 1D-CNN + SAC 基线（本文自实现，非 Wang et al.）
     6. PointTransSAC (baselinePointTransSAC.py) — 可学习位置编码 Transformer 基线
     7. SetTransSAC (baselineSetTransSAC.py) — 置换不变 Transformer 基线
     8. DDPG (DDPG.py)                     — DDPG基线
+    9. Vanilla-SAC (baselineVanillaSAC.py) — 教科书式 SAC：519 维拼接观测 -> MLP，无感知模块
+   10. DPRL-TD3 (baselineDPRLTD3.py)      — Wang et al. 2024 的 TD3 + 非对称 AC 适配版
+   11. w/o CPE (SAC.py, useCPE=False)     — 消融：去掉循环位置编码
 
 对每个模型变体，分别测量:
     - StateProcessor（状态编码器）子模块
@@ -29,12 +33,13 @@
     - Total Inference（仅Actor推理，实际部署所需）
 
 硬件:
-    GPU = NVIDIA RTX 3090 24GB; CPU = Intel i9-12900K (single thread)
+    GPU = NVIDIA GeForce RTX 3050 8GB; CPU = Intel Core i7-12700
+    CPU 延迟在 PyTorch 默认线程数下测得（脚本未显式调用 torch.set_num_threads）。
     如无GPU则仅测CPU。
 
 输出:
     - 控制台格式化表格
-    - benchmark_results.csv
+    - benchmark_results.csv（默认；本轮返修重跑请用 --output benchmark_results_v4.csv）
 
 依赖:
     pip install torch torchinfo thop
@@ -303,6 +308,51 @@ def make_ddpg_critic(device: torch.device):
                       activation=nn.PReLU(), outFunction=lambda x: x).to(device)
 
 
+def make_true_vanilla_sac_actor(device: torch.device):
+    """教科书式 Vanilla SAC Actor（baselineVanillaSAC.py，519 维拼接观测 -> MLP）"""
+    from navigation.baselineVanillaSAC import Actor
+    return Actor(obsDim=STATE_DIM + RADAR_DIM, actionDim=ACTION_DIM).to(device)
+
+
+def make_true_vanilla_sac_critic(device: torch.device):
+    """教科书式 Vanilla SAC Critic（baselineVanillaSAC.py，双 Q 同构）"""
+    from navigation.baselineVanillaSAC import Critic
+    return Critic(obsDim=STATE_DIM + RADAR_DIM, actionDim=ACTION_DIM).to(device)
+
+
+def make_dprl_td3_actor(device: torch.device):
+    """DPRL-TD3 Actor（baselineDPRLTD3.py，确定性策略，无 difficulty 输入）"""
+    from navigation.baselineDPRLTD3 import Actor
+    return Actor(stateDim=STATE_DIM, numBeams=RADAR_DIM, actionDim=ACTION_DIM).to(device)
+
+
+def make_dprl_td3_critic(device: torch.device):
+    """DPRL-TD3 Critic（baselineDPRLTD3.py，q1Net/q2Net 双 Q 容器）"""
+    from navigation.baselineDPRLTD3 import Critic
+    return Critic(stateDim=STATE_DIM, numBeams=RADAR_DIM, actionDim=ACTION_DIM).to(device)
+
+
+def make_wocpe_radar_transformer(device: torch.device):
+    """w/o CPE 的 RadarTransformer 子模块（SAC.py, useCPE=False）"""
+    from navigation.SAC import RadarTransformer
+    return RadarTransformer(inputDim=RADAR_DIM, featureDim=64, outputDim=32,
+                            useCPE=False).to(device)
+
+
+def make_wocpe_actor(device: torch.device):
+    """w/o CPE Actor（SAC.py, useCPE=False）"""
+    from navigation.SAC import Actor
+    return Actor(stateDim=STATE_DIM, radarDim=RADAR_DIM, actionDim=ACTION_DIM,
+                 useCPE=False).to(device)
+
+
+def make_wocpe_critic(device: torch.device):
+    """w/o CPE Critic（SAC.py, useCPE=False）"""
+    from navigation.SAC import Critic
+    return Critic(stateDim=STATE_DIM, radarDim=RADAR_DIM, actionDim=ACTION_DIM,
+                  useCPE=False).to(device)
+
+
 # =============================================================================
 # 前向传播函数工厂
 # =============================================================================
@@ -350,6 +400,34 @@ def forward_ddpg_critic(model, device, critic_input):
     """DDPG Critic 前向传播: input (1, 24)"""
     def fn():
         return model(critic_input)
+    return fn
+
+
+def forward_obs_actor(model, device, obs):
+    """Vanilla SAC Actor 前向传播: obs (1, 519) -> (mean, logStd)"""
+    def fn():
+        return model(obs)
+    return fn
+
+
+def forward_obs_action_critic(model, device, obs, action):
+    """Vanilla SAC Critic 前向传播: obs (1, 519) + action (1, 3) -> (q1, q2)"""
+    def fn():
+        return model(obs, action)
+    return fn
+
+
+def forward_td3_actor(model, device, state, radar):
+    """DPRL-TD3 Actor 前向传播: (state, radar)，无 difficulty 参数"""
+    def fn():
+        return model(state, radar)
+    return fn
+
+
+def forward_td3_critic(model, device, state, radar, action):
+    """DPRL-TD3 Critic 前向传播: (state, radar, action) -> (q1, q2)"""
+    def fn():
+        return model(state, radar, action)
     return fn
 
 
@@ -447,6 +525,15 @@ def prep_ddpg_actor_input(device):
 def prep_ddpg_critic_input(device):
     return (torch.randn(BATCH_SIZE, 24, device=device),)
 
+def prep_obs_input(device):
+    """Vanilla SAC 的拼接观测: 7 维自状态 + 512 束 LiDAR = 519 维"""
+    return (torch.randn(BATCH_SIZE, STATE_DIM + RADAR_DIM, device=device),)
+
+def prep_obs_action_inputs(device):
+    """Vanilla SAC Critic 输入: 519 维观测 + 3 维动作"""
+    return (torch.randn(BATCH_SIZE, STATE_DIM + RADAR_DIM, device=device),
+            torch.randn(BATCH_SIZE, ACTION_DIM, device=device))
+
 
 # =============================================================================
 # 模型配置注册表
@@ -481,8 +568,8 @@ MODEL_CONFIGS = OrderedDict([
         "critic": (make_wogate_critic, forward_sac_critic, prep_state_radar_action_inputs),
     }),
 
-    # ---- Vanilla SAC (w/o Transformer + Gate) ----
-    ("4-Vanilla-SAC", {
+    # ---- w/o Transformer (无 Transformer + 无门控；历史键名 4-Vanilla-SAC) ----
+    ("4-w-o-Transformer", {
         "type": "vanilla",
         "submodules": [
             ("StateProcessor", make_mtrans_state_processor, forward_state_processor, prep_state_input),
@@ -534,6 +621,32 @@ MODEL_CONFIGS = OrderedDict([
         "submodules": [],
         "actor": (make_ddpg_actor, forward_ddpg_actor, prep_ddpg_actor_input),
         "critic": (make_ddpg_critic, forward_ddpg_critic, prep_ddpg_critic_input),
+    }),
+
+    # ---- Vanilla SAC (教科书式 SAC，无任何感知模块) ----
+    ("9-Vanilla-SAC", {
+        "type": "vanilla",
+        "submodules": [],
+        "actor": (make_true_vanilla_sac_actor, forward_obs_actor, prep_obs_input),
+        "critic": (make_true_vanilla_sac_critic, forward_obs_action_critic, prep_obs_action_inputs),
+    }),
+
+    # ---- DPRL-TD3 (Wang et al. 2024 的 TD3 + 非对称 AC 适配版) ----
+    ("10-DPRL-TD3", {
+        "type": "td3",
+        "submodules": [],
+        "actor": (make_dprl_td3_actor, forward_td3_actor, prep_state_radar_inputs),
+        "critic": (make_dprl_td3_critic, forward_td3_critic, prep_state_radar_action_inputs),
+    }),
+
+    # ---- w/o CPE (去掉循环位置编码) ----
+    ("11-w-o-CPE", {
+        "type": "sac",
+        "submodules": [
+            ("RadarTransformer", make_wocpe_radar_transformer, forward_radar_transformer, prep_radar_input),
+        ],
+        "actor": (make_wocpe_actor, forward_sac_actor, prep_state_radar_inputs),
+        "critic": (make_wocpe_critic, forward_sac_critic, prep_state_radar_action_inputs),
     }),
 ])
 
@@ -645,7 +758,7 @@ def print_format(results):
         baseline_lat = None
         baseline_params = None
         for name, r in actor_data:
-            if name == "4-Vanilla-SAC":
+            if name == "9-Vanilla-SAC":
                 baseline_lat = r.get("gpu_ms", r.get("cpu_ms", 0))
                 baseline_params = r.get("params_k", 0)
                 break

@@ -21,19 +21,26 @@ navigationModel: "SAC"
 # navigationModel: "PointTransSAC"
 # navigationModel: "SetTransSAC"
 # navigationModel: "DPRL"
+# navigationModel: "DPRLTD3"
+# navigationModel: "VanillaSAC"
 # 加载的模型名称
-SACloadModel: "SAC_only_mean_good.pt"  
+# SACloadModel: "SAC_only_mean_good.pt"  
 # SACloadModel: "without_gate.pt"
 # SACloadModel: "without_transformer_and_gate.pt"  
 # SACloadModel: "PointTransSAC.pt"  
 # SACloadModel: "SetTransSAC.pt"  
-# SACloadModel: "DPRL.pt"  
+# SACloadModel: "DPRL.pt" 
+# SACloadModel: "DPRLTD3.pt"  
+# SACloadModel: "VanillaSAC.pt"
+SACloadModel: "SAC_only_mean_good.pt"
 
 DDPGPthDir: "../checkPoint"  # DDPG模型权重目录
 testEpisodes: 100  # 测试轮次
 testUavNums: 10  # 测试的无人机数量
 envLevel: 50  # 环境难度等级
 seed: null  # 环境初始化的随机数种子
+# 是否启用循环位置编码(CPE)，仅对 SAC 系模型(MTransSAC)生效；加载 w/o CPE 权重时必须为 False
+useCPE: True
 # 可选，配置测试时目标和无人机起始位置，不配置则为随机生成
 # targetPosition: [45, 170, 5]  # 目标点位置
 # uavInitPosition: [74.2305, 8.2587, 7.7947]  # 无人机初始位置列表，每个元素为[X, Y, Z]
