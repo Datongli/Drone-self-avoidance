@@ -9,6 +9,8 @@ from navigation.SACwithoutTransformerAndGate import MTransSACWithoutTransformerA
 from navigation.baselinePointTransSAC import MHSASAC
 from navigation.baselineSetTransSAC import SetTransSAC
 from navigation.baselineDPRL import DPRLSAC
+from navigation.baselineVanillaSAC import VanillaSAC
+from navigation.baselineDPRLTD3 import DPRLTD3
 from navigation.baseNavigationAlgorithm import BaseNavigationAlgorithm
 from navigation.differentQ import MTransSACWithQ2
 
@@ -27,6 +29,8 @@ def build_navigation_mappings(cfg) -> Tuple[Dict[str, BaseNavigationAlgorithm], 
         "SetTransSAC": SetTransSAC(cfg),
         "DPRL": DPRLSAC(cfg),
         "withQ2": MTransSACWithQ2(cfg),
+        "VanillaSAC": VanillaSAC(cfg),
+        "DPRLTD3": DPRLTD3(cfg),
     }
     environment = {
         "SAC": "UavAvoid-SAC",
@@ -38,11 +42,13 @@ def build_navigation_mappings(cfg) -> Tuple[Dict[str, BaseNavigationAlgorithm], 
         "SetTransSAC": "UavAvoid-SAC",
         "DPRL": "UavAvoid-SAC",
         "withQ2": "UavAvoid-SAC",
+        "VanillaSAC": "UavAvoid-SAC",
+        "DPRLTD3": "UavAvoid-SAC",
     }
     return navigation_algorithm, environment
 
 
 # SAC算法系列名称
-SAC_ALGORITHM = ("SAC", "SACWithQ2", "SACWithoutGate", "SACWithoutTransformerAndGate", "PointTransSAC", "SetTransSAC", "DPRL", "withQ2")
+SAC_ALGORITHM = ("SAC", "SACWithQ2", "SACWithoutGate", "SACWithoutTransformerAndGate", "PointTransSAC", "SetTransSAC", "DPRL", "withQ2", "VanillaSAC", "DPRLTD3")
 # DDPG算法系列名称
 DDPG_ALGORITHM = ("DDPG")
