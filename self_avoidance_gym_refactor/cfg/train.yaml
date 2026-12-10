@@ -15,10 +15,16 @@ actionBound: 2.0  # 动作限制
 bufferSize: 10000  # 经验回放池容量
 minimalSize: 128  # 经验回放池的最小启用容量
 batchSize: 128  # 批次大小
-navigationModel: "SAC"  # 模型种类
+# navigationModel: "SAC"  # 模型种类
 # navigationModel: "DDPG"
+# navigationModel: "SACWithoutGate"
+# navigationModel: "SACWithoutTransformerAndGate"
+# navigationModel: "PointTransSAC"
+# navigationModel: "SetTransSAC"
+navigationModel: "SAC"
+# navigationModel: "DPRLTD3"
 numEpisodes: 10000  # 训练轮次
-seed: 0  # 随机种子
+seed: null  # 随机种子
 rewardScale: 0.01  # 奖励缩放因子
 learningRateAlpha: 1e-4  # alpha学习率
 learningRateActor: 1e-4  # Actor网络学习率
@@ -30,6 +36,9 @@ actorLrStepSize: 5000  # Actor网络学习率衰减步长
 criticLrStepSize: 5000  # Critic网络学习率衰减步长
 actorLrDecay: 0.95  # Actor网络学习率衰减因子
 criticLrDecay: 0.95  # Critic网络学习率衰减因子
+# 是否启用循环位置编码(CPE)，仅对 SAC 系模型(MTransSAC)生效
+# 关闭即得到 w/o CPE 消融变体，需配合独立 checkpoint 目录重新训练
+useCPE: True
 
 # wandb配置
 wandb:

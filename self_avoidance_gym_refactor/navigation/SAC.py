@@ -56,7 +56,7 @@ class RadarTransformer(nn.Module):
     """
     处理雷达数据的Transformer网络
     """
-    def __init__(self, inputDim: int=512, featureDim: int=64, headNum: int=8, layerNum: int=6, outputDim: int=32) -> None:
+    def __init__(self, inputDim: int=512, featureDim: int=64, headNum: int=8, layerNum: int=6, outputDim: int=32, useCPE: bool=True) -> None:
         """
         处理雷达数据的Transformer网络的初始化函数
         :param inputDim: 输入维度，即雷达数据的维度
@@ -64,6 +64,8 @@ class RadarTransformer(nn.Module):
         :param headNum: 头数，即Transformer网络中多头注意力机制的头数
         :param layerNum: 层数，即Transformer网络编码器的层数
         :param outputDim: 输出维度，即Transformer网络的输出维度
+        :param useCPE: 是否使用循环位置编码(Circular Positional Encoding)。置 False 时该模块不被创建，
+                       用于消融实验(w/o CPE)，网络其余结构保持不变
         """
         super().__init__()
         # 升维层，最终把单束雷达单个距离值升维到featureDim
@@ -73,7 +75,10 @@ class RadarTransformer(nn.Module):
             nn.Linear(32, featureDim)
         )
         # 位置编码器，告诉网络每个距离值来自哪个角度
-        self.positionEncoder = CircularPositionalEncoding(embeddingDim=featureDim, maxLength=inputDim)
+        # CPE 不含可训练参数，只注册一个 buffer；关闭时该模块不存在，state_dict 少这一个键
+        self.useCPE = useCPE
+        if self.useCPE:
+            self.positionEncoder = CircularPositionalEncoding(embeddingDim=featureDim, maxLength=inputDim)
         # Transformer编码器
         encoderLayer = nn.TransformerEncoderLayer(
             d_model=featureDim,
@@ -108,8 +113,9 @@ class RadarTransformer(nn.Module):
         x = radarData.unsqueeze(-1)  # [batchSize, seqLength, 1]
         # 升维
         x = self.dimReduction(x)  # [batchSize, seqLength, featureDim]
-        # 位置编码
-        x = self.positionEncoder(x)  # [batchSize, seqLength, featureDim]
+        # 位置编码，消融实验(w/o CPE)时跳过
+        if self.useCPE:
+            x = self.positionEncoder(x)  # [batchSize, seqLength, featureDim]
         # Transformer编码
         x = self.transformerEncoder(x)  # [batchSize, seqLength, featureDim]
         # 空间注意力增强
@@ -201,19 +207,20 @@ class Actor(nn.Module):
     """
     策略网络
     """
-    def __init__(self, stateDim: int=7, radarDim: int=512, actionDim: int=3, actionBound: int=2.0) -> None:
+    def __init__(self, stateDim: int=7, radarDim: int=512, actionDim: int=3, actionBound: int=2.0, useCPE: bool=True) -> None:
         """
         策略网络的初始化函数
         :param stateDim: 状态维度，即处理后的无人机状态的维度
         :param radarDim: 雷达维度，即处理后的雷达数据的维度
         :param actionDim: 动作维度，即无人机的动作维度
         :param actionBound: 动作边界，即无人机动作的取值范围
+        :param useCPE: 是否使用循环位置编码，用于 w/o CPE 消融实验
         """
         super().__init__()
         self.actionBound = actionBound  # 动作边界限制
         # 特征提取
         self.stateProcessor = StateProcessor(inputDim=stateDim, hiddenDim=64, outputDim=32)
-        self.radarTransformer = RadarTransformer(inputDim=radarDim, featureDim=64, outputDim=32)
+        self.radarTransformer = RadarTransformer(inputDim=radarDim, featureDim=64, outputDim=32, useCPE=useCPE)
         # 特征融合
         self.gatedFusion = GatedFusion(stateDim=32, radarDim=32, fusedDim=64)
         # 策略网络
@@ -306,17 +313,18 @@ class Critic(nn.Module):
     """
     价值网络
     """
-    def __init__(self, stateDim: int=7, radarDim: int=512, actionDim: int=3) -> None:
+    def __init__(self, stateDim: int=7, radarDim: int=512, actionDim: int=3, useCPE: bool=True) -> None:
         """
         价值网络的初始化函数
         :param stateDim: 状态维度，即处理后的无人机状态的维度
         :param radarDim: 雷达维度，即处理后的雷达数据的维度
         :param actionDim: 动作维度，即无人机的动作维度
+        :param useCPE: 是否使用循环位置编码，用于 w/o CPE 消融实验
         """
         super().__init__()
         # 共享特征提取
         self.stateProcessor = StateProcessor(inputDim=stateDim, hiddenDim=64, outputDim=32)
-        self.radarTransformer = RadarTransformer(inputDim=radarDim, featureDim=64, outputDim=32)
+        self.radarTransformer = RadarTransformer(inputDim=radarDim, featureDim=64, outputDim=32, useCPE=useCPE)
         self.gatedFusion = GatedFusion(stateDim=32, radarDim=32, fusedDim=64)
         # Q1网络（关注短期奖励）
         self.q1Net = nn.Sequential(
@@ -406,24 +414,29 @@ class MTransSAC(BaseNavigationAlgorithm):
         self.device = getattr(cfg, "device", "cuda:0")  # 设备
         self.actionDim = 3  # 动作维度
         self.actionBound = getattr(cfg, "actionBound", 2)  # 动作范围
+        # 是否启用循环位置编码(CPE)，用于 w/o CPE 消融实验，默认开启以保持原有结构
+        self.useCPE = bool(getattr(cfg, "useCPE", True))
         # 策略网络
         self.actor = Actor(
             stateDim=getattr(cfg.uav, "stateDim", 7),
             radarDim=getattr(cfg.uav.sensor, "numBeams", 512),
             actionDim=self.actionDim,
             actionBound=self.actionBound,
+            useCPE=self.useCPE,
         ).to(self.device)
         # 价值网络
         self.critic = Critic(
             stateDim=getattr(cfg.uav, "stateDim", 7),
             radarDim=getattr(cfg.uav.sensor, "numBeams", 512),
-            actionDim=self.actionDim
+            actionDim=self.actionDim,
+            useCPE=self.useCPE,
         ).to(self.device)
         # 目标价值网络
         self.targetCritic = Critic(
             stateDim=getattr(cfg.uav, "stateDim", 7),
             radarDim=getattr(cfg.uav.sensor, "numBeams", 512),
-            actionDim=self.actionDim
+            actionDim=self.actionDim,
+            useCPE=self.useCPE,
         ).to(self.device)
         # 先使用一个固定的Alpha值
         self.fixedAlpha = 0.0001
@@ -499,11 +512,11 @@ class MTransSAC(BaseNavigationAlgorithm):
         normalizedDifficulty = self._get_normalized_difficulty()  # 获取归一化的难度等级
         """转换数据到tensor"""
         uavStates = torch.FloatTensor(np.array(batchData['states']['uavState'])).to(self.device)
-        radarData = torch.FloatTensor(np.array(batchData['states']['sensorState'])).to(self.device)
+        radarData = torch.FloatTensor(np.array(batchData['states']['sensorData'])).to(self.device)
         actions = torch.FloatTensor(np.array(batchData['actions'])).to(self.device)
         rewards = torch.FloatTensor(np.array(batchData['rewards'])).unsqueeze(1).to(self.device)
         nextUavStates = torch.FloatTensor(np.array(batchData['nextStates']['uavState'])).to(self.device)
-        nextRadarData = torch.FloatTensor(np.array(batchData['nextStates']['sensorState'])).to(self.device)
+        nextRadarData = torch.FloatTensor(np.array(batchData['nextStates']['sensorData'])).to(self.device)
         dones = torch.FloatTensor(np.array(batchData['dones'])).unsqueeze(1).to(self.device)
         """更新Critic网络"""
         with torch.no_grad():

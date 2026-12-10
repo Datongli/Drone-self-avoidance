@@ -16,6 +16,7 @@ import matplotlib.pyplot as plt
 from ..uav.uav import UAV  # 包内相对导入
 from ..environment.target import Target
 from ..obstacle.building import Building
+from ..obstacle.building import Cylinder  # step6: 圆柱体障碍物
 from ..environment.coordinate import Coordinate
 
 
@@ -25,6 +26,10 @@ class UavAvoidEnv(gym.Env):
     """
     # 重写metadata属性
     metadata = {"render_modes": ["human", "rgb_array"], "render_fps": 30}
+
+    """渲染参数（障碍物不指定 color，沿用 Axes 属性色循环，与历史立方体的多彩配色一致）"""
+    obstacleAlpha: float = 1.0           # 障碍物不透明度（设 <1 可半透明，但柱面会出现 alpha 混合细缝）
+    obstacleThetaSegments: int = 72      # 圆柱圆周离散段数，保证圆看起来是圆的
 
     def __init__(self, cfg) -> None:
         """
@@ -50,6 +55,7 @@ class UavAvoidEnv(gym.Env):
         self.staticObstacles: list[Building] = []  # 静态障碍物列表
         self.obstacleHorizontalRange: int| float = getattr(cfg.env, "obstacleHorizontalRange", 10)  # 障碍物最大水平半径限制
         self.obstacleVerticalRange: int| float = getattr(cfg.env, "obstacleVerticalRange", 25)  # 障碍物垂直高度限制
+        self.obstacleShape: str = getattr(cfg.env, "obstacleShape", "box")  # step6: 障碍物形状 box / cylinder / mixed，默认 box 保持历史结果可比
         """初始化无人机参数"""
         self.uavNums: int = getattr(cfg.uav, "uavNums", 1)  # 无人机数量
         self.uavs: list[UAV] = []  # 无人机列表
@@ -217,24 +223,11 @@ class UavAvoidEnv(gym.Env):
             plt.ion()
             # 绘制出所有的障碍物
             for obstacle in self.staticObstacles:
-                x = obstacle.x
-                y = obstacle.y
-                z = 0
-                dx = obstacle.halfX
-                dy = obstacle.halfY
-                dz = obstacle.height
-                xx = np.linspace(x - dx, x + dx, 2)
-                yy = np.linspace(y - dy, y + dy, 2)
-                zz = np.linspace(z, z + dz, 2)
-                xx2, yy2 = np.meshgrid(xx, yy)
-                self.ax.plot_surface(xx2, yy2, np.full_like(xx2, z))
-                self.ax.plot_surface(xx2, yy2, np.full_like(xx2, z + dz))
-                yy2, zz2 = np.meshgrid(yy, zz)
-                self.ax.plot_surface(np.full_like(yy2, x - dx), yy2, zz2)
-                self.ax.plot_surface(np.full_like(yy2, x + dx), yy2, zz2)
-                xx2, zz2 = np.meshgrid(xx, zz)
-                self.ax.plot_surface(xx2, np.full_like(yy2, y - dy), zz2)
-                self.ax.plot_surface(xx2, np.full_like(yy2, y + dy), zz2)
+                # 圆柱按“侧面 + 上下封口”绘制；box 按六面体绘制，二者共用同一套配色
+                if getattr(obstacle, "shape", "box") == "cylinder":
+                    self._draw_cylinder(obstacle)
+                else:
+                    self._draw_box(obstacle)
             # 绘制出目标点
             for target in self.targets:
                 self.ax.scatter(target.x, target.y, target.z, c='red')
@@ -262,8 +255,14 @@ class UavAvoidEnv(gym.Env):
             height = float(self.np_random.uniform(self.obstacleVerticalRange * 0.1, self.obstacleVerticalRange))  # 建筑物高度
             leftDown = Coordinate(x - halfX, y - halfY, 0)  # 建筑物左下角的坐标
             rightUp = Coordinate(x + halfX, y + halfY, height)  # 建筑物右上角的坐标
-            # 创建障碍物
-            generateObstacle = Building(x, y, halfX, halfY, height, leftDown, rightUp)
+            # 按形状构造障碍物。box 分支与原始实现逐字一致，且不额外消耗随机数；
+            # cylinder 用 halfX 作圆柱半径，mixed 按已生成数量奇偶交替（同样不额外消耗随机数）。
+            if self.obstacleShape == "cylinder":
+                generateObstacle = Cylinder(x, y, halfX, height)
+            elif self.obstacleShape == "mixed" and len(self.staticObstacles) % 2 == 1:
+                generateObstacle = Cylinder(x, y, halfX, height)
+            else:
+                generateObstacle = Building(x, y, halfX, halfY, height, leftDown, rightUp)
             # 检查是否与已有的障碍物重叠
             if not self.staticObstacles or not self._is_building_overlap(generateObstacle):
                 self.staticObstacles.append(generateObstacle)
@@ -432,12 +431,77 @@ class UavAvoidEnv(gym.Env):
             return True
         """检查无人机是否与障碍物发生碰撞"""
         for obstacle in self.staticObstacles:
+            # 圆柱按水平圆截面做径向膨胀判定；box 的 AABB 判定原样保留
+            if getattr(obstacle, "shape", "box") == "cylinder":
+                dx = uav.position.x - obstacle.x
+                dy = uav.position.y - obstacle.y
+                if (dx * dx + dy * dy < (obstacle.r + uav.radius) ** 2 and
+                    obstacle.leftDown.z - uav.radius < uav.position.z < obstacle.rightUp.z + uav.radius):
+                    return True
+                continue
             if ((obstacle.leftDown.x - uav.radius < uav.position.x < obstacle.rightUp.x + uav.radius) and
                 (obstacle.leftDown.y - uav.radius < uav.position.y < obstacle.rightUp.y + uav.radius) and
                 (obstacle.leftDown.z - uav.radius < uav.position.z < obstacle.rightUp.z + uav.radius)):
                 return True
         return False
     
+    def _draw_cylinder(self, obstacle: Cylinder) -> None:
+        """
+        绘制带上下封口的圆柱体障碍物
+        :param obstacle: 圆柱体障碍物
+        :return: None
+        """
+        theta = np.linspace(0, 2 * np.pi, self.obstacleThetaSegments)
+        # 侧面：参数化柱面（首尾闭合，避免接缝处缺口）。
+        # 圆面由很多窄条拼成，关闭抗锯齿可避免相邻窄条边缘混合叠加造成的竖向细纹。
+        thetaGrid, zGrid = np.meshgrid(theta, np.array([0.0, float(obstacle.height)]))
+        self.ax.plot_surface(obstacle.x + obstacle.r * np.cos(thetaGrid),
+                             obstacle.y + obstacle.r * np.sin(thetaGrid),
+                             zGrid,
+                             alpha=self.obstacleAlpha,
+                             linewidth=0,
+                             antialiased=False,
+                             shade=True)
+        # 上下封口：极坐标网格铺满整个圆盘，避免出现空心敞口
+        radiusGrid, capThetaGrid = np.meshgrid(np.linspace(0.0, float(obstacle.r), 2), theta)
+        for capZ in (0.0, float(obstacle.height)):
+            self.ax.plot_surface(obstacle.x + radiusGrid * np.cos(capThetaGrid),
+                                 obstacle.y + radiusGrid * np.sin(capThetaGrid),
+                                 np.full_like(radiusGrid, capZ),
+                                 alpha=self.obstacleAlpha,
+                                 linewidth=0,
+                                 antialiased=False,
+                                 shade=True)
+
+    def _draw_box(self, obstacle: Building) -> None:
+        """
+        绘制立方体（六面体）障碍物，与圆柱一样不指定 color，每个面依次取属性色循环中的下一种颜色
+        :param obstacle: 立方体障碍物
+        :return: None
+        """
+        x = obstacle.x
+        y = obstacle.y
+        z = 0
+        dx = obstacle.halfX
+        dy = obstacle.halfY
+        dz = obstacle.height
+        xx = np.linspace(x - dx, x + dx, 2)
+        yy = np.linspace(y - dy, y + dy, 2)
+        zz = np.linspace(z, z + dz, 2)
+        faceStyle = dict(alpha=self.obstacleAlpha,
+                         linewidth=0,
+                         antialiased=True,
+                         shade=True)
+        xx2, yy2 = np.meshgrid(xx, yy)
+        self.ax.plot_surface(xx2, yy2, np.full_like(xx2, z), **faceStyle)
+        self.ax.plot_surface(xx2, yy2, np.full_like(xx2, z + dz), **faceStyle)
+        yy2, zz2 = np.meshgrid(yy, zz)
+        self.ax.plot_surface(np.full_like(zz2, x - dx), yy2, zz2, **faceStyle)
+        self.ax.plot_surface(np.full_like(zz2, x + dx), yy2, zz2, **faceStyle)
+        xx2, zz2 = np.meshgrid(xx, zz)
+        self.ax.plot_surface(xx2, np.full_like(zz2, y - dy), zz2, **faceStyle)
+        self.ax.plot_surface(xx2, np.full_like(zz2, y + dy), zz2, **faceStyle)
+
     def _draw_sphere(self, x: float, y: float, z: float, r: float = 0.2, color: str = "blue", alpha: float = 0.9, resolution: int = 12) -> None:
         """
         在3D坐标系中绘制球体（用于用“米”尺度表达无人机半径）
