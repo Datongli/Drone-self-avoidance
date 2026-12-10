@@ -21,7 +21,8 @@ batchSize: 128  # 批次大小
 # navigationModel: "SACWithoutTransformerAndGate"
 # navigationModel: "PointTransSAC"
 # navigationModel: "SetTransSAC"
-navigationModel: "DPRL"
+navigationModel: "SAC"
+# navigationModel: "DPRLTD3"
 numEpisodes: 10000  # 训练轮次
 seed: null  # 随机种子
 rewardScale: 0.01  # 奖励缩放因子
@@ -35,6 +36,9 @@ actorLrStepSize: 5000  # Actor网络学习率衰减步长
 criticLrStepSize: 5000  # Critic网络学习率衰减步长
 actorLrDecay: 0.95  # Actor网络学习率衰减因子
 criticLrDecay: 0.95  # Critic网络学习率衰减因子
+# 是否启用循环位置编码(CPE)，仅对 SAC 系模型(MTransSAC)生效
+# 关闭即得到 w/o CPE 消融变体，需配合独立 checkpoint 目录重新训练
+useCPE: True
 
 # wandb配置
 wandb:
